@@ -4,7 +4,7 @@
   "description": "Node.js HTTP Web server for the Kambaz application",
   "main": "index.ts",
   "scripts": {
-    "dev": "nodemon --exec tsx index.ts",
+    "dev": "NODE_USE_ENV_PROXY=1 nodemon --exec tsx index.ts",
     "start": "tsx index.ts"
   },
   "keywords": [],

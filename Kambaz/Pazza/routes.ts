@@ -1,5 +1,5 @@
 import PazzaDao, { canSeePost, isInstructor } from "./dao";
-import { AiUnavailableError, draftAnswer, findSimilarPosts } from "./ai";
+import { AiUnavailableError, AiUpstreamError, draftAnswer, findSimilarPosts } from "./ai";
 
 const userName = (u) => `${u.firstName ?? ""} ${u.lastName ?? ""}`.trim() || u.username;
 const authorFields = (u) => ({
@@ -18,6 +18,10 @@ export default function PazzaRoutes(app, db) {
     } catch (e) {
       if (e instanceof AiUnavailableError) {
         res.status(503).json({ message: e.message });
+        return;
+      }
+      if (e instanceof AiUpstreamError) {
+        res.status(502).json({ message: e.message });
         return;
       }
       console.error(e);
