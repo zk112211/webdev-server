@@ -67,7 +67,32 @@ const discussionSchema = new mongoose.Schema(
   { collection: "pazza_discussions", timestamps: true },
 );
 
+// Per-course bookkeeping (e.g. whether the default folders were created, so
+// deleting every folder doesn't bring the defaults back).
+const courseMetaSchema = new mongoose.Schema(
+  {
+    _id: String, // course id
+    foldersSeeded: { type: Boolean, default: false },
+  },
+  { collection: "pazza_courses", versionKey: false },
+);
+
+// Per-user, per-course UI settings so selections survive logout/login.
+const prefsSchema = new mongoose.Schema(
+  {
+    _id: String, // `${user}:${course}`
+    user: { type: String, required: true },
+    course: { type: String, required: true },
+    selectedFolder: { type: String, default: null },
+    showPostList: { type: Boolean, default: true },
+    collapsedGroups: { type: [String], default: [] },
+  },
+  { collection: "pazza_prefs", versionKey: false },
+);
+
 export const FolderModel = mongoose.model("PazzaFolder", folderSchema);
+export const CourseMetaModel = mongoose.model("PazzaCourseMeta", courseMetaSchema);
+export const PrefsModel = mongoose.model("PazzaPrefs", prefsSchema);
 export const PostModel = mongoose.model("PazzaPost", postSchema);
 export const AnswerModel = mongoose.model("PazzaAnswer", answerSchema);
 export const DiscussionModel = mongoose.model(

@@ -91,6 +91,24 @@ export default function PazzaRoutes(app) {
     }),
   );
 
+  // ---------- per-user settings (folder filter, list toggle, collapsed groups) ----------
+  app.get(
+    "/api/courses/:cid/pazza/prefs",
+    handle(async (req, res) => {
+      const user = await requireMember(req, res, req.params.cid);
+      if (!user) return;
+      res.json(await dao.findPrefs(user._id, req.params.cid));
+    }),
+  );
+  app.put(
+    "/api/courses/:cid/pazza/prefs",
+    handle(async (req, res) => {
+      const user = await requireMember(req, res, req.params.cid);
+      if (!user) return;
+      res.json(await dao.updatePrefs(user._id, req.params.cid, req.body || {}));
+    }),
+  );
+
   // ---------- folders ----------
   app.get(
     "/api/courses/:cid/pazza/folders",
@@ -251,10 +269,20 @@ export default function PazzaRoutes(app) {
         res.status(400).json({ message: "Answer cannot be empty" });
         return;
       }
+      const kind = isInstructor(user) ? "INSTRUCTOR" : "STUDENT";
+      // one student answer and one instructor answer per question; after that
+      // it is edited collaboratively
+      const existing = await dao.findAnswersForPost(post._id);
+      if (existing.some((a) => a.kind === kind)) {
+        res.status(409).json({
+          message: `This question already has ${kind === "INSTRUCTOR" ? "an instructor" : "a student"} answer; edit it instead`,
+        });
+        return;
+      }
       const answer = await dao.createAnswer({
         post: post._id,
         course: post.course,
-        kind: isInstructor(user) ? "INSTRUCTOR" : "STUDENT",
+        kind,
         content: req.body.content,
         aiAssisted: !!req.body.aiAssisted,
         ...authorFields(user),
@@ -308,11 +336,19 @@ export default function PazzaRoutes(app) {
         res.status(400).json({ message: "Text is required" });
         return;
       }
+      const parent = req.body.parent || null;
+      if (parent) {
+        const p = await dao.findDiscussion(parent);
+        if (!p || p.post !== post._id) {
+          res.status(400).json({ message: "Reply target is not part of this post" });
+          return;
+        }
+      }
       res.json(
         await dao.createDiscussion({
           post: post._id,
           course: post.course,
-          parent: req.body.parent || null,
+          parent,
           text,
           ...authorFields(user),
         }),

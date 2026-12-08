@@ -1,4 +1,11 @@
-import { AnswerModel, DiscussionModel, FolderModel, PostModel } from "./model";
+import {
+  AnswerModel,
+  CourseMetaModel,
+  DiscussionModel,
+  FolderModel,
+  PostModel,
+  PrefsModel,
+} from "./model";
 
 export const DEFAULT_FOLDERS = [
   "hw1",
@@ -29,10 +36,20 @@ export function canSeePost(post, user) {
 export default function PazzaDao() {
   // ---------- folders ----------
   async function findFolders(course) {
-    const count = await FolderModel.countDocuments({ course });
-    if (count === 0) {
-      await FolderModel.insertMany(
-        DEFAULT_FOLDERS.map((name, order) => ({ course, name, order })),
+    // create the default folders the first time a course's Pazza is opened,
+    // and only then: an instructor may later delete all of them
+    const meta = await CourseMetaModel.findById(course).lean();
+    if (!meta?.foldersSeeded) {
+      const count = await FolderModel.countDocuments({ course });
+      if (count === 0) {
+        await FolderModel.insertMany(
+          DEFAULT_FOLDERS.map((name, order) => ({ course, name, order })),
+        );
+      }
+      await CourseMetaModel.updateOne(
+        { _id: course },
+        { $set: { foldersSeeded: true } },
+        { upsert: true },
       );
     }
     return FolderModel.find({ course }).sort({ order: 1 }).lean();
@@ -114,6 +131,28 @@ export default function PazzaDao() {
     await DiscussionModel.deleteMany({ _id: { $in: toDelete } });
   }
 
+  // ---------- per-user settings ----------
+  const PREF_KEYS = ["selectedFolder", "showPostList", "collapsedGroups"];
+  async function findPrefs(user, course) {
+    const prefs = await PrefsModel.findById(`${user}:${course}`).lean();
+    return {
+      selectedFolder: prefs?.selectedFolder ?? null,
+      showPostList: prefs?.showPostList ?? true,
+      collapsedGroups: prefs?.collapsedGroups ?? [],
+    };
+  }
+  async function updatePrefs(user, course, updates) {
+    const $set = Object.fromEntries(
+      Object.entries(updates).filter(([k]) => PREF_KEYS.includes(k)),
+    );
+    await PrefsModel.updateOne(
+      { _id: `${user}:${course}` },
+      { $set: { ...$set, user, course } },
+      { upsert: true },
+    );
+    return findPrefs(user, course);
+  }
+
   // ---------- class at a glance ----------
   async function statsForCourse(course, user) {
     const posts = await findPostsForCourse(course, user);
@@ -155,5 +194,7 @@ export default function PazzaDao() {
     updateDiscussion,
     deleteDiscussion,
     statsForCourse,
+    findPrefs,
+    updatePrefs,
   };
 }
