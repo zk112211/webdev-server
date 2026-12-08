@@ -1,38 +1,27 @@
-import { v4 as uuidv4 } from "uuid";
+import { CourseModel, EnrollmentModel } from "../Database/models";
 
-export default function CoursesDao(db) {
-  function findAllCourses() {
-    return db.courses;
+const withoutId = ({ _id, ...rest }) => rest;
+
+export default function CoursesDao() {
+  const findAllCourses = () => CourseModel.find().lean();
+  const findCourseById = (courseId) => CourseModel.findById(courseId).lean();
+  async function findCoursesForEnrolledUser(userId) {
+    const enrollments = await EnrollmentModel.find({ user: userId }).lean();
+    return CourseModel.find({ _id: { $in: enrollments.map((e) => e.course) } }).lean();
   }
-  function findCoursesForEnrolledUser(userId) {
-    const { courses, enrollments } = db;
-    return courses.filter((course) =>
-      enrollments.some(
-        (enrollment) =>
-          enrollment.user === userId && enrollment.course === course._id,
-      ),
-    );
+  const createCourse = async (course) =>
+    (await CourseModel.create(withoutId(course))).toObject();
+  async function deleteCourse(courseId) {
+    await EnrollmentModel.deleteMany({ course: courseId });
+    await CourseModel.deleteOne({ _id: courseId });
   }
-  function createCourse(course) {
-    const newCourse = { ...course, _id: uuidv4() };
-    db.courses = [...db.courses, newCourse];
-    return newCourse;
-  }
-  function deleteCourse(courseId) {
-    const { courses, enrollments } = db;
-    db.courses = courses.filter((course) => course._id !== courseId);
-    db.enrollments = enrollments.filter(
-      (enrollment) => enrollment.course !== courseId,
-    );
-  }
-  function updateCourse(courseId, courseUpdates) {
-    const { courses } = db;
-    const course = courses.find((course) => course._id === courseId);
-    Object.assign(course, courseUpdates);
-    return course;
-  }
+  const updateCourse = (courseId, courseUpdates) =>
+    CourseModel.findByIdAndUpdate(courseId, { $set: withoutId(courseUpdates) }, {
+      returnDocument: "after",
+    }).lean();
   return {
     findAllCourses,
+    findCourseById,
     findCoursesForEnrolledUser,
     createCourse,
     deleteCourse,

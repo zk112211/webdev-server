@@ -1,25 +1,25 @@
-import { v4 as uuidv4 } from "uuid";
+import { EnrollmentModel } from "../Database/models";
 
-export default function EnrollmentsDao(db) {
-  function findAllEnrollments() {
-    return db.enrollments;
-  }
-  function enrollUserInCourse(userId, courseId) {
-    const { enrollments } = db;
-    const existing = enrollments.find(
-      (enrollment) => enrollment.user === userId && enrollment.course === courseId,
-    );
-    if (existing) return existing;
-    const newEnrollment = { _id: uuidv4(), user: userId, course: courseId };
-    enrollments.push(newEnrollment);
-    return newEnrollment;
-  }
-  function unenrollUserFromCourse(userId, courseId) {
-    const { enrollments } = db;
-    db.enrollments = enrollments.filter(
-      (enrollment) =>
-        !(enrollment.user === userId && enrollment.course === courseId),
-    );
-  }
-  return { findAllEnrollments, enrollUserInCourse, unenrollUserFromCourse };
+export default function EnrollmentsDao() {
+  const findAllEnrollments = () => EnrollmentModel.find().lean();
+  const findEnrollmentsForCourse = (courseId) =>
+    EnrollmentModel.find({ course: courseId }).lean();
+  const isEnrolled = async (userId, courseId) =>
+    !!(await EnrollmentModel.exists({ user: userId, course: courseId }));
+  // upsert so enrolling twice returns the existing enrollment
+  const enrollUserInCourse = (userId, courseId) =>
+    EnrollmentModel.findOneAndUpdate(
+      { user: userId, course: courseId },
+      { $setOnInsert: { user: userId, course: courseId } },
+      { upsert: true, returnDocument: "after" },
+    ).lean();
+  const unenrollUserFromCourse = (userId, courseId) =>
+    EnrollmentModel.deleteOne({ user: userId, course: courseId });
+  return {
+    findAllEnrollments,
+    findEnrollmentsForCourse,
+    isEnrolled,
+    enrollUserInCourse,
+    unenrollUserFromCourse,
+  };
 }

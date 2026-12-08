@@ -1,23 +1,24 @@
-import { v4 as uuidv4 } from "uuid";
+import { UserModel } from "../Database/models";
 
-export default function UsersDao(db) {
-  let { users } = db;
-  const createUser = (user) => {
-    const newUser = { ...user, _id: uuidv4() };
-    users = [...users, newUser];
-    return newUser;
-  };
-  const findUserById = (userId) => users.find((user) => user._id === userId);
-  const findUserByUsername = (username) =>
-    users.find((user) => user.username === username);
+const withoutId = ({ _id, ...rest }) => rest;
+
+export default function UsersDao() {
+  const createUser = async (user) =>
+    (await UserModel.create(withoutId(user))).toObject();
+  const findAllUsers = () => UserModel.find().lean();
+  const findUsersByIds = (ids) => UserModel.find({ _id: { $in: ids } }).lean();
+  const findUserById = (userId) => UserModel.findById(userId).lean();
+  const findUserByUsername = (username) => UserModel.findOne({ username }).lean();
   const findUserByCredentials = (username, password) =>
-    users.find(
-      (user) => user.username === username && user.password === password,
-    );
+    UserModel.findOne({ username, password }).lean();
   const updateUser = (userId, user) =>
-    (users = users.map((u) => (u._id === userId ? user : u)));
+    UserModel.findByIdAndUpdate(userId, { $set: withoutId(user) }, {
+      returnDocument: "after",
+    }).lean();
   return {
     createUser,
+    findAllUsers,
+    findUsersByIds,
     findUserById,
     findUserByUsername,
     findUserByCredentials,

@@ -1,11 +1,24 @@
 import { GoogleGenAI } from "@google/genai";
 
-// Tried in order; the next one is used when a model is overloaded or rate limited.
-const MODELS = [
-  process.env.GEMINI_MODEL || "gemini-4-hydrogen",
-  "gemini-3.8-flash",
-  "gemini-3.5-flash",
-].filter((m, i, all) => all.indexOf(m) === i);
+type Attempt = { model: string; timeoutMs: number };
+const dedupe = (list: Attempt[]) =>
+  list.filter((a, i) => list.findIndex((b) => b.model === a.model) === i);
+
+// Tried in order; the next one is used when a model is overloaded, rate
+// limited or too slow. Answer drafts favour quality (gemini-4-hydrogen is
+// the best but slow and often at capacity), duplicate checks favour speed
+// because they run in the background while the student types.
+const DRAFT_MODELS = dedupe([
+  { model: process.env.GEMINI_MODEL || "gemini-4-hydrogen", timeoutMs: 30_000 },
+  { model: "gemini-3.5-flash", timeoutMs: 20_000 },
+  { model: "gemini-3.5-flash-lite", timeoutMs: 15_000 },
+]);
+const SIMILAR_MODELS = dedupe([
+  { model: process.env.GEMINI_FAST_MODEL || "gemini-3.5-flash", timeoutMs: 12_000 },
+  { model: "gemini-3.5-flash-lite", timeoutMs: 10_000 },
+  // separate free-tier quota, so a rate limit on the 3.5 models doesn't stop the check
+  { model: "gemini-2.5-flash", timeoutMs: 12_000 },
+]);
 let client: GoogleGenAI | null = null;
 
 /** No API key configured (HTTP 503 to the browser). */
@@ -34,19 +47,20 @@ export const stripHtml = (html = "") =>
     .trim();
 
 const RETRYABLE = [429, 500, 503, 504];
-// Per-model time budget so an overloaded model fails over quickly.
-const ATTEMPT_TIMEOUT_MS = 20_000;
 
-/** generateContent with fallback across MODELS on transient errors. */
-async function generate(params: { contents: string; config: Record<string, unknown> }) {
+/** generateContent with fallback across the given models on transient errors. */
+async function generate(
+  attempts: Attempt[],
+  params: { contents: string; config: Record<string, unknown> },
+) {
   const ai = gemini();
   let lastError: unknown;
-  for (const model of MODELS) {
+  for (const { model, timeoutMs } of attempts) {
     try {
       return await ai.models.generateContent({
         model,
         contents: params.contents,
-        config: { ...params.config, abortSignal: AbortSignal.timeout(ATTEMPT_TIMEOUT_MS) },
+        config: { ...params.config, abortSignal: AbortSignal.timeout(timeoutMs) },
       });
     } catch (e) {
       lastError = e;
@@ -74,7 +88,7 @@ export async function draftAnswer({ courseName, post, answers, discussions, asIn
     ...discussions.map((d) => `Follow-up comment: ${d.text}`),
   ].join("\n\n");
 
-  const response = await generate({
+  const response = await generate(DRAFT_MODELS, {
     contents: thread,
     config: {
       systemInstruction:
@@ -98,6 +112,10 @@ export async function draftAnswer({ courseName, post, answers, discussions, asIn
  * Given a draft post and the existing posts the user can see, return the
  * existing posts that likely ask the same thing.
  */
+// Only surface suggestions the model is fairly sure about; a false
+// "this was already asked" warning is worse than missing a duplicate.
+const MIN_CONFIDENCE = 0.7;
+
 export async function findSimilarPosts({ summary, details, candidates }) {
   if (candidates.length === 0) return [];
   const list = candidates
@@ -107,7 +125,7 @@ export async function findSimilarPosts({ summary, details, candidates }) {
     )
     .join("\n");
 
-  const response = await generate({
+  const response = await generate(SIMILAR_MODELS, {
     contents:
       `New post the student is writing:\nTitle: ${summary}\nDetails: ${stripHtml(details).slice(0, 1500)}\n\n` +
       `Existing posts (id in brackets):\n${list}`,
@@ -116,7 +134,8 @@ export async function findSimilarPosts({ summary, details, candidates }) {
         "You detect duplicate questions on a class Q&A forum. Return the existing posts that ask " +
         "essentially the same question or would directly answer the new post. Be strict: shared " +
         "topic alone is not enough. Return at most 3, most relevant first, and an empty list if none match. " +
-        "The reason is one short sentence.",
+        "The reason is one short sentence. confidence is 0-1: how sure you are that the existing " +
+        "post answers the new one (posts that are vague or off-topic must score low).",
       temperature: 0,
       responseMimeType: "application/json",
       responseJsonSchema: {
@@ -129,8 +148,9 @@ export async function findSimilarPosts({ summary, details, candidates }) {
               properties: {
                 id: { type: "string" },
                 reason: { type: "string" },
+                confidence: { type: "number" },
               },
-              required: ["id", "reason"],
+              required: ["id", "reason", "confidence"],
             },
           },
         },
@@ -139,9 +159,9 @@ export async function findSimilarPosts({ summary, details, candidates }) {
     },
   });
   const parsed = JSON.parse(response.text || '{"matches":[]}');
-  const byId = new Map(candidates.map((p) => [p._id, p]));
+  const byId = new Map<string, { summary: string }>(candidates.map((p) => [p._id, p]));
   return (parsed.matches || [])
-    .filter((m) => byId.has(m.id))
+    .filter((m) => byId.has(m.id) && (m.confidence ?? 0) >= MIN_CONFIDENCE)
     .slice(0, 3)
     .map((m) => ({
       _id: m.id,

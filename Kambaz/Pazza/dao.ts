@@ -43,7 +43,7 @@ export default function PazzaDao() {
   }
   const findFolder = (folderId) => FolderModel.findById(folderId).lean();
   const renameFolder = (folderId, name) =>
-    FolderModel.findByIdAndUpdate(folderId, { name }, { new: true }).lean();
+    FolderModel.findByIdAndUpdate(folderId, { name }, { returnDocument: "after" }).lean();
   async function deleteFolders(course, ids) {
     await FolderModel.deleteMany({ course, _id: { $in: ids } });
     // drop the deleted folders from posts that referenced them
@@ -75,7 +75,7 @@ export default function PazzaDao() {
   const findPost = (postId) => PostModel.findById(postId).lean();
   const createPost = (post) => PostModel.create(post);
   const updatePost = (postId, updates) =>
-    PostModel.findByIdAndUpdate(postId, updates, { new: true }).lean();
+    PostModel.findByIdAndUpdate(postId, updates, { returnDocument: "after" }).lean();
   async function deletePost(postId) {
     await AnswerModel.deleteMany({ post: postId });
     await DiscussionModel.deleteMany({ post: postId });
@@ -90,7 +90,7 @@ export default function PazzaDao() {
   const findAnswer = (answerId) => AnswerModel.findById(answerId).lean();
   const createAnswer = (answer) => AnswerModel.create(answer);
   const updateAnswer = (answerId, content) =>
-    AnswerModel.findByIdAndUpdate(answerId, { content }, { new: true }).lean();
+    AnswerModel.findByIdAndUpdate(answerId, { content }, { returnDocument: "after" }).lean();
   const deleteAnswer = (answerId) => AnswerModel.deleteOne({ _id: answerId });
 
   // ---------- follow-up discussions & replies ----------
@@ -99,7 +99,7 @@ export default function PazzaDao() {
   const findDiscussion = (id) => DiscussionModel.findById(id).lean();
   const createDiscussion = (d) => DiscussionModel.create(d);
   const updateDiscussion = (id, updates) =>
-    DiscussionModel.findByIdAndUpdate(id, updates, { new: true }).lean();
+    DiscussionModel.findByIdAndUpdate(id, updates, { returnDocument: "after" }).lean();
   async function deleteDiscussion(id) {
     // delete the whole subtree of replies
     const toDelete = [id];

@@ -17,7 +17,8 @@ courses and enrollments still come from the in-memory JSON database.
 ```
 DATABASE_CONNECTION_STRING=mongodb://127.0.0.1:27017/kambaz   # default
 GEMINI_API_KEY=...            # enables the AI answer draft and duplicate check
-GEMINI_MODEL=gemini-4-hydrogen # optional; falls back to 3.8-flash, then 3.5-flash
+GEMINI_MODEL=gemini-4-hydrogen      # optional, answer drafts; falls back to 3.5-flash, 3.5-flash-lite
+GEMINI_FAST_MODEL=gemini-3.5-flash  # optional, duplicate check; falls back to 3.5-flash-lite
 ```
 
 `npm run dev` sets `NODE_USE_ENV_PROXY=1` so Node's fetch (used by the Gemini SDK)

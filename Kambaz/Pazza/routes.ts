@@ -1,4 +1,7 @@
 import PazzaDao, { canSeePost, isInstructor } from "./dao";
+import UsersDao from "../Users/dao";
+import CoursesDao from "../Courses/dao";
+import EnrollmentsDao from "../Enrollments/dao";
 import { AiUnavailableError, AiUpstreamError, draftAnswer, findSimilarPosts } from "./ai";
 
 const userName = (u) => `${u.firstName ?? ""} ${u.lastName ?? ""}`.trim() || u.username;
@@ -8,8 +11,11 @@ const authorFields = (u) => ({
   authorRole: u.role,
 });
 
-export default function PazzaRoutes(app, db) {
+export default function PazzaRoutes(app) {
   const dao = PazzaDao();
+  const usersDao = UsersDao();
+  const coursesDao = CoursesDao();
+  const enrollmentsDao = EnrollmentsDao();
 
   // Wraps async handlers so a rejected promise becomes a 500 instead of a crash.
   const handle = (fn) => async (req, res) => {
@@ -29,24 +35,27 @@ export default function PazzaRoutes(app, db) {
     }
   };
 
-  const isEnrolled = (userId, courseId) =>
-    db.enrollments.some((e) => e.user === userId && e.course === courseId);
+  const isEnrolled = (userId, courseId) => enrollmentsDao.isEnrolled(userId, courseId);
+  async function courseMembers(courseId) {
+    const ids = (await enrollmentsDao.findEnrollmentsForCourse(courseId)).map((e) => e.user);
+    return usersDao.findUsersByIds(ids);
+  }
 
   // Returns the signed-in user if they belong to the course, otherwise responds.
-  function requireMember(req, res, courseId) {
+  async function requireMember(req, res, courseId) {
     const user = req.session["currentUser"];
     if (!user) {
       res.status(401).json({ message: "Sign in first" });
       return null;
     }
-    if (!isEnrolled(user._id, courseId) && user.role !== "ADMIN") {
+    if (user.role !== "ADMIN" && !(await isEnrolled(user._id, courseId))) {
       res.status(403).json({ message: "Not enrolled in this course" });
       return null;
     }
     return user;
   }
-  function requireInstructor(req, res, courseId) {
-    const user = requireMember(req, res, courseId);
+  async function requireInstructor(req, res, courseId) {
+    const user = await requireMember(req, res, courseId);
     if (!user) return null;
     if (!isInstructor(user)) {
       res.status(403).json({ message: "Instructors only" });
@@ -63,7 +72,7 @@ export default function PazzaRoutes(app, db) {
       res.status(404).json({ message: "Post not found" });
       return {};
     }
-    const user = requireMember(req, res, post.course);
+    const user = await requireMember(req, res, post.course);
     if (!user) return {};
     if (!canSeePost(post, user)) {
       res.status(403).json({ message: "You cannot see this post" });
@@ -76,14 +85,9 @@ export default function PazzaRoutes(app, db) {
   app.get(
     "/api/courses/:cid/pazza/users",
     handle(async (req, res) => {
-      if (!requireMember(req, res, req.params.cid)) return;
-      const ids = db.enrollments
-        .filter((e) => e.course === req.params.cid)
-        .map((e) => e.user);
-      const members = db.users
-        .filter((u) => ids.includes(u._id))
-        .map((u) => ({ _id: u._id, name: userName(u), role: u.role }));
-      res.json(members);
+      if (!(await requireMember(req, res, req.params.cid))) return;
+      const members = await courseMembers(req.params.cid);
+      res.json(members.map((u) => ({ _id: u._id, name: userName(u), role: u.role })));
     }),
   );
 
@@ -91,14 +95,14 @@ export default function PazzaRoutes(app, db) {
   app.get(
     "/api/courses/:cid/pazza/folders",
     handle(async (req, res) => {
-      if (!requireMember(req, res, req.params.cid)) return;
+      if (!(await requireMember(req, res, req.params.cid))) return;
       res.json(await dao.findFolders(req.params.cid));
     }),
   );
   app.post(
     "/api/courses/:cid/pazza/folders",
     handle(async (req, res) => {
-      if (!requireInstructor(req, res, req.params.cid)) return;
+      if (!(await requireInstructor(req, res, req.params.cid))) return;
       const name = (req.body.name || "").trim();
       if (!name) {
         res.status(400).json({ message: "Folder name is required" });
@@ -110,7 +114,7 @@ export default function PazzaRoutes(app, db) {
   app.post(
     "/api/courses/:cid/pazza/folders/delete",
     handle(async (req, res) => {
-      if (!requireInstructor(req, res, req.params.cid)) return;
+      if (!(await requireInstructor(req, res, req.params.cid))) return;
       await dao.deleteFolders(req.params.cid, req.body.ids || []);
       res.json(await dao.findFolders(req.params.cid));
     }),
@@ -123,7 +127,7 @@ export default function PazzaRoutes(app, db) {
         res.sendStatus(404);
         return;
       }
-      if (!requireInstructor(req, res, folder.course)) return;
+      if (!(await requireInstructor(req, res, folder.course))) return;
       const name = (req.body.name || "").trim();
       if (!name) {
         res.status(400).json({ message: "Folder name is required" });
@@ -137,7 +141,7 @@ export default function PazzaRoutes(app, db) {
   app.get(
     "/api/courses/:cid/pazza/posts",
     handle(async (req, res) => {
-      const user = requireMember(req, res, req.params.cid);
+      const user = await requireMember(req, res, req.params.cid);
       if (!user) return;
       res.json(await dao.findPostsForCourse(req.params.cid, user));
     }),
@@ -167,7 +171,7 @@ export default function PazzaRoutes(app, db) {
   app.post(
     "/api/courses/:cid/pazza/posts",
     handle(async (req, res) => {
-      const user = requireMember(req, res, req.params.cid);
+      const user = await requireMember(req, res, req.params.cid);
       if (!user) return;
       const errors = validatePost(req.body);
       if (Object.keys(errors).length) {
@@ -362,14 +366,11 @@ export default function PazzaRoutes(app, db) {
   app.get(
     "/api/courses/:cid/pazza/stats",
     handle(async (req, res) => {
-      const user = requireMember(req, res, req.params.cid);
+      const user = await requireMember(req, res, req.params.cid);
       if (!user) return;
       const stats = await dao.statsForCourse(req.params.cid, user);
-      const studentIds = db.enrollments
-        .filter((e) => e.course === req.params.cid)
-        .map((e) => e.user);
-      const studentsEnrolled = db.users.filter(
-        (u) => studentIds.includes(u._id) && u.role === "STUDENT",
+      const studentsEnrolled = (await courseMembers(req.params.cid)).filter(
+        (u) => u.role === "STUDENT",
       ).length;
       res.json({ ...stats, studentsEnrolled });
     }),
@@ -381,7 +382,7 @@ export default function PazzaRoutes(app, db) {
     handle(async (req, res) => {
       const { post, user } = await loadPost(req, res, req.params.pid);
       if (!post) return;
-      const course = db.courses.find((c) => c._id === post.course);
+      const course = await coursesDao.findCourseById(post.course);
       const html = await draftAnswer({
         courseName: course ? `${course.number ?? ""} ${course.name}`.trim() : post.course,
         post,
@@ -395,7 +396,7 @@ export default function PazzaRoutes(app, db) {
   app.post(
     "/api/courses/:cid/pazza/ai/similar",
     handle(async (req, res) => {
-      const user = requireMember(req, res, req.params.cid);
+      const user = await requireMember(req, res, req.params.cid);
       if (!user) return;
       const { summary = "", details = "" } = req.body;
       if (summary.trim().length < 8) {
